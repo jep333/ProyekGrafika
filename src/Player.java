@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import algorithms.BresenhamLine;
 import algorithms.BezierCurve;
-import algorithms.FloodFill;
 
 /**
  * Kelas Player - Pesawat yang dikendalikan user
@@ -73,55 +72,69 @@ public class Player {
     }
 
     /**
-     * Update state player
+     * Update state player - support keyboard dan mouse
      */
     public void update(boolean up, boolean down, boolean left, boolean right, boolean shooting,
+                       int mouseX, int mouseY, boolean useMouse,
                        int screenWidth, int screenHeight) {
-        // Translasi berdasarkan input
-        double prevY = y;
-        if (up    && y > 10)                    y -= speed;
-        if (down  && y < screenHeight - height - 10) y += speed;
-        if (left  && x > 10)                    x -= speed;
-        if (right && x < screenWidth / 2)       x += speed;
 
-        // Rotasi (tilt) saat naik/turun
-        if (up)        targetTilt = -0.25;
-        else if (down) targetTilt =  0.25;
-        else           targetTilt =  0;
+        if (useMouse) {
+            // Mode mouse: player bergerak smooth menuju posisi cursor
+            double targetX = mouseX - width / 2.0;
+            double targetY = mouseY - height / 2.0;
+            double dx = targetX - x;
+            double dy = targetY - y;
+            double dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist > 2) {
+                double moveSpeed = Math.min(speed * 1.5, dist * 0.18);
+                x += (dx / dist) * moveSpeed;
+                y += (dy / dist) * moveSpeed;
+            }
+            // Clamp ke layar
+            x = Math.max(10, Math.min(screenWidth / 2.0, x));
+            y = Math.max(10, Math.min(screenHeight - height - 10, y));
+
+            // Tilt berdasarkan arah gerak vertikal
+            double prevY = y;
+            if (dy < -5)       targetTilt = -0.25;
+            else if (dy > 5)   targetTilt =  0.25;
+            else               targetTilt =  0;
+        } else {
+            // Mode keyboard
+            if (up    && y > 10)                         y -= speed;
+            if (down  && y < screenHeight - height - 10) y += speed;
+            if (left  && x > 10)                         x -= speed;
+            if (right && x < screenWidth / 2.0)          x += speed;
+
+            if (up)        targetTilt = -0.25;
+            else if (down) targetTilt =  0.25;
+            else           targetTilt =  0;
+        }
+
         tiltAngle += (targetTilt - tiltAngle) * 0.15;
-
-        // Animasi thruster
         thrusterAnim += 0.2;
 
-        // Cooldown tembak
         if (shootCooldown > 0) shootCooldown--;
-
-        // Tembak
         if (shooting && shootCooldown == 0) {
             shoot();
+            SoundManager.playShoot();
             shootCooldown = shootDelay;
         }
 
-        // Update peluru
         for (Bullet b : bullets) {
             b.update();
             if (b.getX() > screenWidth + 50) b.setActive(false);
         }
         bullets.removeIf(b -> !b.isActive());
 
-        // Power-up timer
         if (powerUpTimer > 0) {
             powerUpTimer--;
-            if (powerUpTimer == 0) bulletType = Bullet.BulletType.NORMAL;
+            if (powerUpTimer == 0) { bulletType = Bullet.BulletType.NORMAL; shootDelay = 12; }
         }
-
-        // Shield timer
         if (shieldTimer > 0) {
             shieldTimer--;
             if (shieldTimer == 0) hasShield = false;
         }
-
-        // Invincible timer
         if (invincibleTimer > 0) {
             invincibleTimer--;
             if (invincibleTimer == 0) invincible = false;

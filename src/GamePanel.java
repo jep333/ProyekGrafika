@@ -9,8 +9,9 @@ import java.util.Random;
 /**
  * GamePanel - Inti game loop, rendering, dan input handling
  * Mengimplementasikan Runnable untuk game loop berbasis thread
+ * Input: Keyboard (WASD/Arrow) + Mouse (gerak/klik/kanan)
  */
-public class GamePanel extends JPanel implements Runnable, KeyListener, MouseListener {
+public class GamePanel extends JPanel implements Runnable, KeyListener, MouseListener, MouseMotionListener {
 
     // Dimensi layar
     public static final int WIDTH  = 900;
@@ -43,8 +44,14 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
     private boolean waveCleared = false;
     private int waveClearTimer  = 0;
 
-    // Input
+    // Input keyboard
     private boolean keyUp, keyDown, keyLeft, keyRight, keyShooting;
+
+    // Input mouse
+    private int  mouseX = 0, mouseY = 0;
+    private boolean mouseShoot   = false; // klik kiri tahan = tembak
+    private boolean useMouse     = false; // toggle mode kontrol mouse
+    private boolean mouseOnScreen = false;
 
     // UI
     private Font fontBig, fontMed, fontSmall;
@@ -60,6 +67,7 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
         setFocusable(true);
         addKeyListener(this);
         addMouseListener(this);
+        addMouseMotionListener(this);
         initFonts();
     }
 
@@ -123,9 +131,13 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
         if (screenShake > 0) screenShake--;
 
         // Update player
-        player.update(keyUp, keyDown, keyLeft, keyRight, keyShooting, WIDTH, HEIGHT);
+        player.update(keyUp, keyDown, keyLeft, keyRight,
+                      keyShooting || mouseShoot,
+                      mouseX, mouseY, useMouse,
+                      WIDTH, HEIGHT);
 
         if (!player.isAlive()) {
+            SoundManager.playGameOver();
             state = GameState.GAME_OVER;
             return;
         }
@@ -217,7 +229,12 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
                                                   : Explosion.ExplosionType.MEDIUM);
                         player.addScore(e.getScoreValue());
                         trySpawnPowerUp(e.getX(), e.getY());
-                        if (e.isBoss()) { screenShake = 30; shakeIntensity = 8; }
+                        if (e.isBoss()) {
+                            SoundManager.playBigBoom();
+                            screenShake = 30; shakeIntensity = 8;
+                        } else {
+                            SoundManager.playExplosion();
+                        }
                     } else {
                         spawnExplosion(b.getX(), b.getY(), Explosion.ExplosionType.SMALL);
                     }
@@ -233,10 +250,12 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
                     eb.setActive(false);
                     player.takeDamage();
                     if (!player.isAlive()) {
+                        SoundManager.playBigBoom();
                         spawnExplosion(player.getX() + player.getWidth() / 2.0,
                                        player.getY() + player.getHeight() / 2.0,
                                        Explosion.ExplosionType.LARGE);
                     } else {
+                        SoundManager.playHit();
                         screenShake = 15; shakeIntensity = 5;
                     }
                 }
@@ -259,6 +278,7 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
             if (!p.isActive()) continue;
             if (p.getBounds().intersects(player.getBounds())) {
                 player.activatePowerUp(p.getType());
+                SoundManager.playPowerUp();
                 p.setActive(false);
             }
         }
@@ -286,8 +306,10 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
             waveClearTimer--;
             if (waveClearTimer <= 0) {
                 if (wave >= maxWave) {
+                    SoundManager.playWin();
                     state = GameState.WIN;
                 } else {
+                    SoundManager.playWaveClear();
                     wave++;
                     enemiesSpawnedThisWave = 0;
                     bossSpawned            = false;
@@ -330,7 +352,23 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
         if (player != null) player.draw(g);
         for (Explosion ex : explosions) ex.draw(g);
         drawHUD(g);
+        if (useMouse && mouseOnScreen) drawMouseCursor(g);
         if (waveCleared && state == GameState.PLAYING) drawWaveClear(g);
+    }
+
+    /** Gambar crosshair custom saat mode mouse aktif */
+    private void drawMouseCursor(Graphics2D g) {
+        int x = mouseX, y = mouseY;
+        int r = 12;
+        g.setColor(new Color(255, 255, 100, 200));
+        g.setStroke(new BasicStroke(1.5f));
+        g.drawOval(x - r, y - r, r * 2, r * 2);
+        g.drawLine(x - r - 5, y, x - r + 3, y);
+        g.drawLine(x + r - 3, y, x + r + 5, y);
+        g.drawLine(x, y - r - 5, x, y - r + 3);
+        g.drawLine(x, y + r - 3, x, y + r + 5);
+        g.setColor(new Color(255, 100, 100, 180));
+        g.fillOval(x - 2, y - 2, 4, 4);
     }
 
     private void drawHUD(Graphics2D g) {
@@ -368,6 +406,14 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
             g.setFont(fontSmall);
             g.drawString("[SHIELD]", WIDTH - 165, 50);
         }
+
+        // Mode kontrol & mute info (pojok kiri bawah)
+        g.setFont(new Font("Arial", Font.PLAIN, 12));
+        g.setColor(new Color(180, 180, 180, 160));
+        String modeStr = useMouse ? "Mouse Mode (M: toggle)" : "Keyboard Mode (M: toggle)";
+        g.drawString(modeStr, 10, HEIGHT - 22);
+        String muteStr = SoundManager.isMuted() ? "[MUTED] N: unmute" : "N: mute sound";
+        g.drawString(muteStr, 10, HEIGHT - 8);
     }
 
     private void drawWaveClear(Graphics2D g) {
@@ -409,8 +455,13 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
         g.setColor(Color.WHITE);
         g.setFont(fontMed);
         String[] lines = {
-            "WASD / Arrow Keys  -  Move",
+            "WASD / Arrow Keys  -  Move (Keyboard Mode)",
             "SPACE              -  Shoot",
+            "M                  -  Toggle Mouse / Keyboard",
+            "Mouse Move         -  Aim (Mouse Mode)",
+            "Left Click         -  Shoot (Mouse Mode)",
+            "Right Click        -  Pause",
+            "N                  -  Mute / Unmute Sound",
             "P                  -  Pause",
             "",
             "Collect power-ups to upgrade weapons!",
@@ -519,6 +570,22 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
                 state = GameState.MENU;
             }
         }
+        // Toggle mode kontrol mouse/keyboard
+        if (k == KeyEvent.VK_M && state == GameState.PLAYING) {
+            useMouse = !useMouse;
+            // Sembunyikan/tampilkan cursor sistem
+            if (useMouse) {
+                setCursor(getToolkit().createCustomCursor(
+                    new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB),
+                    new Point(0, 0), "blank"));
+            } else {
+                setCursor(Cursor.getDefaultCursor());
+            }
+        }
+        // Toggle mute
+        if (k == KeyEvent.VK_N) {
+            SoundManager.toggleMute();
+        }
     }
 
     @Override
@@ -533,13 +600,47 @@ public class GamePanel extends JPanel implements Runnable, KeyListener, MouseLis
 
     @Override public void keyTyped(KeyEvent e) {}
 
+    // ── Mouse ──────────────────────────────────────────────────────────────
+
     @Override
     public void mouseClicked(MouseEvent e) {
         if (state == GameState.MENU) initNewGame();
     }
 
-    @Override public void mousePressed(MouseEvent e)  {}
-    @Override public void mouseReleased(MouseEvent e) {}
-    @Override public void mouseEntered(MouseEvent e)  {}
-    @Override public void mouseExited(MouseEvent e)   {}
+    @Override
+    public void mousePressed(MouseEvent e) {
+        if (state == GameState.PLAYING) {
+            if (e.getButton() == MouseEvent.BUTTON1) mouseShoot = true;   // klik kiri = tembak
+            if (e.getButton() == MouseEvent.BUTTON3) {                     // klik kanan = pause
+                state = GameState.PAUSED;
+            }
+        } else if (state == GameState.PAUSED) {
+            if (e.getButton() == MouseEvent.BUTTON3) state = GameState.PLAYING;
+        }
+    }
+
+    @Override
+    public void mouseReleased(MouseEvent e) {
+        if (e.getButton() == MouseEvent.BUTTON1) mouseShoot = false;
+    }
+
+    @Override
+    public void mouseEntered(MouseEvent e) { mouseOnScreen = true; }
+
+    @Override
+    public void mouseExited(MouseEvent e)  { mouseOnScreen = false; mouseShoot = false; }
+
+    // ── Mouse Motion ───────────────────────────────────────────────────────
+
+    @Override
+    public void mouseMoved(MouseEvent e) {
+        mouseX = e.getX();
+        mouseY = e.getY();
+    }
+
+    @Override
+    public void mouseDragged(MouseEvent e) {
+        mouseX = e.getX();
+        mouseY = e.getY();
+    }
 }

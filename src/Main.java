@@ -18,8 +18,16 @@ public class Main {
             GamePanel gamePanel = new GamePanel();
             frame.add(gamePanel);
             frame.pack();
-            frame.setLocationRelativeTo(null); // tengah layar
+            frame.setLocationRelativeTo(null);
             frame.setVisible(true);
+
+            // Shutdown sound saat window ditutup
+            frame.addWindowListener(new java.awt.event.WindowAdapter() {
+                @Override
+                public void windowClosing(java.awt.event.WindowEvent e) {
+                    SoundManager.shutdown();
+                }
+            });
 
             gamePanel.startGame();
         });
